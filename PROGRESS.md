@@ -17,7 +17,7 @@
 - All 14 tests, Ruff lint and format checks, and `pip check` passed locally. Git parsed the sample patch successfully.
 - Merged Phase 2 into `develop` after its GitHub Actions run passed. [Pull request #2](https://github.com/er-nishanth/multi-agent-developer/pull/2)
 
-## Model providers
+### GroqCloud provider
 
 - Added `LLM_PROVIDER=groq` on `feature/llm-providers`. Both agents share the existing SDK and their original typed interfaces.
 - Added mocked end-to-end coverage for GroqCloud's endpoint, credentials, and structured patch output. API errors now report the HTTP status and a short hint.
@@ -27,6 +27,15 @@
 - A later live patch attempt returned HTTP 400. Errors now identify the failing output and any recognized request field. The adapter retries a reported GroqCloud JSON generation failure once. The specific cause of the live 400 remains unverified.
 - The live GroqCloud rerun returned a complete CSV export patch. Git parsed the diff, and review by inspection confirmed the header, empty-list behavior, and CSV quoting. The source fixture still contains the original stub.
 
+## Phase 3
+
+- Merged the Testing Agent into `develop` after its GitHub Actions run passed. [Pull request #3](https://github.com/er-nishanth/multi-agent-developer/pull/3)
+- Started `feature/testing-agent` from `develop` in a separate worktree. The provider integration remains on its own branch.
+- Added a Testing Agent, a dedicated CLI, a Docker image, and an isolated runner for one Python source file and one Pytest file. Added mocked tests for isolation settings, result mapping, timeout cleanup, and the CLI.
+- Built and ran the test image with Docker Desktop's Linux engine. The hand-written CSV smoke cases produced the expected `passed`, `failed`, and `timed_out` results. The timeout check confirmed container cleanup.
+- Connected the Testing Agent to LangGraph. The CLI uses the optional `--tests` flag to test the proposed source in Docker and return `test_result` alongside the plan and patch.
+- All 28 local tests and both Ruff checks passed in the Phase 3 worktree. An end-to-end CLI run with mocked model responses and real Docker returned the expected `passed` and `failed` results.
+
 ## Next session
 
-Bring the GroqCloud integration and Phase 3 Testing Agent together on `develop` after review.
+Verify GroqCloud planning, coding, and Docker-backed testing on the same integrated branch. Phase 4 will use the plan, patch, and test result as inputs to the Reviewing Agent.

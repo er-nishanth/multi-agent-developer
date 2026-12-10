@@ -59,6 +59,34 @@ if ($LASTEXITCODE -eq 0) {
 
 The proposal includes a summary. When there is no suitable change for the selected file, the diff can be empty and the summary explains what remains.
 
+## Test a candidate in Docker
+
+Phase 3 begins with a standalone Testing Agent. Start the local Linux Docker engine and build the image once from the repository root. Use an image you built from this checkout.
+
+```powershell
+docker build --tag multi-agent-developer-testing:local docker/testing
+```
+
+Choose a UTF-8 Python source file and a Pytest file that imports the source as `candidate`. The CLI sends both files as text to a disposable container with a read-only root, a temporary writable directory, networking disabled, and limited CPU, memory, processes, and test time.
+
+```powershell
+.\.venv\Scripts\python.exe -m multi_agent_developer.testing_cli .\solution.py .\test_solution.py
+```
+
+The command prints a JSON status. A passing run exits with `0`, assertions that fail exit with `1`, and other outcomes exit with `2`. The first runner reports status and the container exit code. Its output is limited to these details to keep arbitrary test output off the host. The combined encoded files can be up to 256 KiB. [Docker run options](https://docs.docker.com/reference/cli/docker/container/run/) · [Pytest exit codes](https://docs.pytest.org/en/stable/reference/exit-codes.html)
+
+### Propose and test in one workflow
+
+Build the Docker image as above and configure the model provider. Supply a Python source file and a Pytest file that imports `candidate`.
+
+```powershell
+.\.venv\Scripts\python.exe -m multi_agent_developer.cli `
+    'Add a CSV export that keeps task titles containing commas.' `
+    --source .\tasks.py --tests .\test_tasks.py
+```
+
+LangGraph sends the proposed source and the supplied tests to the Docker runner. The JSON contains `plan`, `proposal`, and `test_result`. The test result determines the process exit code using the same rules as the standalone runner. The test file is submitted only to Docker.
+
 ## Run the checks
 
 ```powershell
