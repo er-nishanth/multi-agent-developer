@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import Mock
 
 import httpx
@@ -8,6 +9,7 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from multi_agent_developer import cli
+from multi_agent_developer.coder import CodeDraft, CodingAgent, CodingModel, SourceFile
 from multi_agent_developer.openai_adapter import OpenAIPlanningModel
 from multi_agent_developer.planner import (
     Plan,
@@ -15,6 +17,7 @@ from multi_agent_developer.planner import (
     PlanningError,
     PlanningModel,
 )
+from multi_agent_developer.workflow import FeatureWorkflow
 
 PLAN_DATA = {
     "goal": "Add a CSV export for tasks.",
@@ -149,3 +152,86 @@ def test_cli_requires_configuration(
 
     assert cli.main(["Add a CSV export."]) == 2
     assert "OPENAI_API_KEY and OPENAI_MODEL" in capsys.readouterr().err
+
+
+def test_cli_proposes_patch_without_writing_source(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "tasks.py"
+    original = 'def export_csv(titles):\n    return ""\n'
+    source.write_text(original, encoding="utf-8")
+    change = {
+        "summary": "Write titles with the CSV writer.",
+        "updated_source": (
+            "import csv\nfrom io import StringIO\n\n\n"
+            "def export_csv(titles):\n"
+            "    output = StringIO()\n"
+            "    csv.writer(output).writerows(([title] for title in titles))\n"
+            "    return output.getvalue()\n"
+        ),
+    }
+    calls = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        schema_name = payload["text"]["format"]["name"]
+        calls.append(schema_name)
+        if schema_name == "Plan":
+            assert payload["input"] == "Add a CSV export."
+            result = PLAN_DATA
+        else:
+            assert json.loads(payload["input"]) == {
+                "plan": PLAN_DATA,
+                "path": "tasks.py",
+                "source": original,
+            }
+            result = change
+        return model_response({"type": "output_text", "text": json.dumps(result)})
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    with mock_openai(respond) as client:
+        monkeypatch.setattr(cli, "OpenAI", Mock(return_value=client))
+        assert cli.main(["Add a CSV export.", "--source", "tasks.py"]) == 0
+
+    assert calls == ["Plan", "CodeDraft"]
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["plan"] == PLAN_DATA
+    assert result["proposal"]["path"] == "tasks.py"
+    assert result["proposal"]["summary"] == change["summary"]
+    assert "+    return output.getvalue()" in result["proposal"]["patch"]
+    assert captured.err == ""
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_planning_error_stops_workflow_before_coding() -> None:
+    planning_model = Mock(spec=PlanningModel)
+    planning_model.generate_plan.side_effect = PlanningError("Planning failed.")
+    coding_model = Mock(spec=CodingModel)
+    workflow = FeatureWorkflow(PlanningAgent(planning_model), CodingAgent(coding_model))
+
+    with pytest.raises(PlanningError, match="Planning failed"):
+        workflow.propose("Add CSV export.", SourceFile(path="tasks.py", text=""))
+
+    coding_model.generate_code.assert_not_called()
+
+
+def test_patch_preserves_missing_final_newline() -> None:
+    model = Mock(spec=CodingModel)
+    model.generate_code.return_value = CodeDraft(
+        summary="Correct the default separator.", updated_source='separator = ","\n'
+    )
+
+    proposal = CodingAgent(model).propose(
+        plan=Plan.model_validate(PLAN_DATA),
+        source=SourceFile(path="tasks.py", text='separator = ";"'),
+    )
+
+    assert proposal.patch == (
+        "--- a/tasks.py\n+++ b/tasks.py\n@@ -1 +1 @@\n"
+        '-separator = ";"\n\\ No newline at end of file\n+separator = ","\n'
+    )

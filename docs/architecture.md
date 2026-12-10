@@ -17,9 +17,22 @@ The CLI reads runtime configuration and prints JSON. `PlanningAgent` owns the pl
 
 Grok is a candidate second provider. Its API documents Structured Outputs with the OpenAI Python SDK and Pydantic. A future adapter can use a Grok model ID and its own API key while sharing the same plan schema. Before enabling it, compare plan quality, schema conformance, latency, and cost on the same synthetic requests. [Grok Structured Outputs](https://docs.grok.com/developers/model-capabilities/text/structured-outputs)
 
+## Phase 2
+
+```mermaid
+flowchart LR
+    Start[Request and selected Python file] --> Planning[Planning node]
+    Planning -->|Validated plan| Coding[Coding node]
+    Coding --> Output[Plan and proposed diff]
+```
+
+The graph state starts with the request and selected source file. The planning node adds a `Plan`. An edge runs the coding node next, so the coder receives the validated plan. If planning fails, the workflow stops before coding. [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api)
+
+The Coding Agent requests proposed source through a typed model interface. Python computes the unified diff from the original and proposed text. The CLI outputs the plan, path, summary, and diff as JSON for review. The workflow reads only the explicitly selected source file and returns its patch as data.
+
 ## Later phases
 
-LangGraph will pass typed artifacts between Planning, Coding, Testing, and Reviewing. Coding proposes a patch, Testing reports results, and Reviewing records findings and can request a bounded revision. A disposable Docker runner will execute generated code with resource limits, no network, and no access to host credentials or the working tree. SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
+Testing will consume proposed changes and report results. Reviewing will record findings and can request a bounded revision. A disposable Docker runner will execute generated code with resource limits, no network, and no access to host credentials or the working tree. SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
 
 | Week | Milestone | Practice exercise |
 | --- | --- | --- |
