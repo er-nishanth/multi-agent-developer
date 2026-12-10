@@ -11,3 +11,13 @@
 ### Independent exercise
 
 Write three acceptance criteria for a CSV export of a to-do list. Include one unusual title and the behavior for an empty list. Compare your criteria with `PLAN_DATA` in `tests/test_planner.py`. Then add an invalid fixture case that should fail schema validation and run `python -m pytest` from the project environment.
+
+## Phase 2
+
+- **Graph state.** `WorkflowState` starts with the request and source. The planning node returns a state update with a `Plan`. Read `workflow.py` and follow the edge that makes it available to the coding node.
+- **Unified diff.** The model provides proposed source text. `CodingAgent.propose()` compares that text with the original to produce a patch. Lines starting with `+` or `-` represent additions or removals inside a diff hunk.
+- **Workflow testing.** `test_cli_proposes_patch_without_writing_source` mocks the API twice. It verifies that the second call receives the first call's validated plan and checks that the file stays unchanged. A separate test shows that a planning error prevents the coding call.
+
+### Independent exercise
+
+Open `test_cli_proposes_patch_without_writing_source` and trace the request through the two mocked responses. Add an acceptance criterion that CSV output includes a header. Before changing the mocked draft, write down the extra line you would expect to see in the patch.

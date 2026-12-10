@@ -7,8 +7,15 @@
 - Documented Grok as a candidate second provider. The comparison will use the same plan schema and sample requests.
 - Installed the approved dependencies in `.venv` with Python 3.14. All 11 tests, Ruff lint and format checks, and `pip check` passed locally.
 - Verified the CLI with `python -m multi_agent_developer.cli`. Windows Application Control blocked the generated `plan-feature.exe` launcher, so the README uses the working module command.
-- A live OpenAI smoke run and a hosted GitHub Actions run are pending. Docker engine access is needed for the testing phase.
+- Pushed Phase 1 and verified that its GitHub Actions run passed. Merged it into `develop` with approval. [Pull request #1](https://github.com/er-nishanth/multi-agent-developer/pull/1)
+
+## Phase 2
+
+- Created `feature/coding-agent` from the merged `develop` and installed LangGraph 1.3.1 in the project virtual environment.
+- Added a two-node LangGraph workflow that hands the validated plan to a Coding Agent. The agent produces a proposed diff for one selected Python file. The CLI uses it when `--source` is provided.
+- Added mocked tests for the full CLI flow, a planning failure, and diff formatting for a file with no final newline.
+- All 14 tests, Ruff lint and format checks, and `pip check` passed locally. Git parsed the sample patch successfully.
 
 ## Next session
 
-Try one synthetic request with an authorized OpenAI model and review the plan against its acceptance criteria. Push `feature/planning-agent` and open a pull request into `develop` once authorized.
+Try a synthetic plan and patch with an authorized OpenAI model, then compare the output with the acceptance criteria. Once authorized, push `feature/coding-agent` and open a pull request into `develop`. Docker engine access is needed for the testing phase.
