@@ -4,7 +4,6 @@
 
 - Confirmed the repository is on `feature/planning-agent`. The `main` and `develop` branches track `origin`.
 - Created the scaffold, plan models, OpenAI adapter, CLI, and mocked tests. Added the GitHub Actions workflow on the feature branch.
-- Documented Grok as a candidate second provider. The comparison will use the same plan schema and sample requests.
 - Installed the approved dependencies in `.venv` with Python 3.14. All 11 tests, Ruff lint and format checks, and `pip check` passed locally.
 - Verified the CLI with `python -m multi_agent_developer.cli`. Windows Application Control blocked the generated `plan-feature.exe` launcher, so the README uses the working module command.
 - Pushed Phase 1 and verified that its GitHub Actions run passed. Merged it into `develop` with approval. [Pull request #1](https://github.com/er-nishanth/multi-agent-developer/pull/1)
