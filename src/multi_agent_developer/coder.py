@@ -28,6 +28,12 @@ class CodeProposal(BaseModel):
     patch: str
 
 
+@dataclass(frozen=True)
+class CandidateChange:
+    proposal: CodeProposal
+    source: str
+
+
 class CodingError(RuntimeError):
     """The selected model could not provide a usable code draft."""
 
@@ -54,6 +60,9 @@ class CodingAgent:
         self._model = model
 
     def propose(self, *, plan: Plan, source: SourceFile) -> CodeProposal:
+        return self.propose_candidate(plan=plan, source=source).proposal
+
+    def propose_candidate(self, *, plan: Plan, source: SourceFile) -> CandidateChange:
         draft = self._model.generate_code(
             instructions=CODING_INSTRUCTIONS, plan=plan, source=source
         )
@@ -71,6 +80,7 @@ class CodingAgent:
             if not line.endswith("\n"):
                 patch_lines.append("\n\\ No newline at end of file\n")
 
-        return CodeProposal(
+        proposal = CodeProposal(
             path=source.path, summary=draft.summary, patch="".join(patch_lines)
         )
+        return CandidateChange(proposal=proposal, source=updated_source)

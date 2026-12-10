@@ -9,9 +9,12 @@ from pathlib import Path
 from openai import OpenAI
 
 from multi_agent_developer.coder import CodingAgent, CodingError, SourceFile
+from multi_agent_developer.docker_runner import DockerPytestRunner
 from multi_agent_developer.openai_adapter import OpenAICodingModel, OpenAIPlanningModel
 from multi_agent_developer.planner import PlanningAgent, PlanningError
-from multi_agent_developer.workflow import FeatureWorkflow
+from multi_agent_developer.testing import TestingAgent, testing_exit_code
+from multi_agent_developer.testing_files import read_testing_file
+from multi_agent_developer.workflow import FeatureProposal, FeatureWorkflow
 
 
 def _read_source(path: Path) -> SourceFile:
@@ -38,7 +41,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--source", type=Path, help="Python file to use for a proposed patch"
     )
+    parser.add_argument(
+        "--tests",
+        type=Path,
+        help="Pytest file that imports from candidate (requires --source)",
+    )
     args = parser.parse_args(argv)
+    if args.tests is not None and args.source is None:
+        parser.error("--tests requires --source.")
 
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OPENAI_MODEL", "").strip()
@@ -51,6 +61,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         source = _read_source(args.source) if args.source is not None else None
+        tests = read_testing_file(args.tests) if args.tests is not None else None
         with OpenAI(
             api_key=api_key,
             base_url="https://api.openai.com/v1",
@@ -61,10 +72,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             if source is None:
                 result = planner.plan(args.request)
             else:
-                workflow = FeatureWorkflow(
-                    planner, CodingAgent(OpenAICodingModel(client, model))
+                tester = (
+                    TestingAgent(DockerPytestRunner()) if tests is not None else None
                 )
-                result = workflow.propose(args.request, source)
+                workflow = FeatureWorkflow(
+                    planner,
+                    CodingAgent(OpenAICodingModel(client, model)),
+                    tester=tester,
+                )
+                result = workflow.propose(args.request, source, tests=tests)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
@@ -72,7 +88,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
 
-    print(result.model_dump_json(indent=2))
+    print(result.model_dump_json(indent=2, ensure_ascii=True))
+    if isinstance(result, FeatureProposal) and result.test_result is not None:
+        return testing_exit_code(result.test_result.status)
     return 0
 
 
