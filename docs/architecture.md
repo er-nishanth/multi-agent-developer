@@ -6,16 +6,16 @@
 flowchart LR
     Request[Feature request] --> CLI[CLI]
     CLI --> Planner[Planning Agent]
-    Planner --> Adapter[OpenAI adapter]
-    Adapter --> API[Responses API]
+    Planner --> Adapter[Responses API adapter]
+    Adapter --> API[Selected provider]
     API --> Schema[Pydantic plan]
     Schema --> CLI
     CLI --> Output[JSON output]
 ```
 
-The CLI reads runtime configuration and prints JSON. `PlanningAgent` owns the planning instructions and input handling. `PlanningModel` defines the interface the agent calls. `OpenAIPlanningModel` implements that interface with the Responses API, and `Plan` validates the goal, ordered tasks, acceptance criteria, and open questions. Tests use the same interface with a fake model and verify the API adapter through mocked HTTP responses.
+The CLI reads runtime configuration and prints JSON. `PlanningAgent` owns the planning instructions and input handling. `PlanningModel` defines the interface the agent calls. The Responses API adapter implements that interface, and `Plan` validates the goal, ordered tasks, acceptance criteria, and open questions. Tests use a fake model and also verify the API adapter through mocked HTTP responses.
 
-Grok is a candidate second provider. Its API documents Structured Outputs with the OpenAI Python SDK and Pydantic. A future adapter can use a Grok model ID and its own API key while sharing the same plan schema. Before enabling it, compare plan quality, schema conformance, latency, and cost on the same synthetic requests. [Grok Structured Outputs](https://docs.grok.com/developers/model-capabilities/text/structured-outputs)
+`LLM_PROVIDER` selects OpenAI or GroqCloud for both agents. The CLI pairs each endpoint with its own API key and model variables. The agents share the same Pydantic schemas across providers. GroqCloud uses a client that sends the selected provider's authentication and standard JSON headers. The adapter omits the response storage option for GroqCloud because its Responses API does not support that parameter. [Groq Responses API](https://console.groq.com/docs/responses-api#unsupported-features)
 
 ## Phase 2
 

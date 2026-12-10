@@ -22,6 +22,24 @@ Write three acceptance criteria for a CSV export of a to-do list. Include one un
 
 Open `test_cli_proposes_patch_without_writing_source` and trace the request through the two mocked responses. Add an acceptance criterion that CSV output includes a header. Before changing the mocked draft, write down the extra line you would expect to see in the patch.
 
+### Provider selection
+
+The API provider determines where a request is sent and which API key authenticates it. GroqCloud supports structured output through a Responses API that the existing SDK can call. LangGraph passes the same `Plan` regardless of which provider produced it. The adapter handles differences in request options, such as whether to send the response storage parameter.
+
+Run `pytest -q -k proposes_patch` in the project environment. The test runs once for each provider and checks the host, authorization header, input, and returned patch. Find the assertion that confirms the Coding Agent receives the Planning Agent's plan, then find the request option that differs for GroqCloud.
+
+### Reviewing the live CSV plan
+
+The GroqCloud run produced a valid `Plan` for the CSV export request. The plan proposed a UI button, a backend endpoint, and four CSV columns. Those choices came from the model because the request gave only the feature idea. Review them against the app's actual design before using the plan to propose code.
+
+As an exercise, move CSV generation ahead of the endpoint that calls it. Then add a measurable acceptance criterion for an empty list or a task title containing a comma. The schema checks the structure, and your review checks the plan's content and order.
+
+The live patch test reached the final print step, where a narrow no-break space could not be encoded by the Windows `cp1252` code page. JSON escapes represent Unicode using ASCII characters. The CLI enables these escapes so PowerShell can capture the JSON and `ConvertFrom-Json` can recover the original text.
+
+An HTTP 400 can mean that Groq rejected a request field or that the model failed to produce the requested JSON. Compare the mocked tests for these two cases. The adapter retries the second case once and reports the affected output and any recognized request field for follow-up.
+
+The live rerun proposed a CSV writer that writes the `title` header before looping over the input. That order gives an empty list a header-only result. The standard CSV writer quotes a title with a comma and doubles quotes inside a quoted field. For practice, predict the CSV rows for `Buy milk, eggs` and `Say "hello"`, then compare your prediction with the requirements.
+
 ## Phase 3
 
 - **Execution boundary.** The host reads source and tests as strings. The container writes those strings to `candidate.py` and `test_candidate.py`, then starts Pytest. Trace where Python first imports the candidate.
