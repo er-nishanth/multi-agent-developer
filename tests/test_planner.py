@@ -9,8 +9,18 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from multi_agent_developer import cli
-from multi_agent_developer.coder import CodeDraft, CodingAgent, CodingModel, SourceFile
-from multi_agent_developer.openai_adapter import OpenAIPlanningModel
+from multi_agent_developer.coder import (
+    CodeDraft,
+    CodingAgent,
+    CodingError,
+    CodingModel,
+    SourceFile,
+)
+from multi_agent_developer.openai_adapter import (
+    ExternalResponsesClient,
+    OpenAICodingModel,
+    OpenAIPlanningModel,
+)
 from multi_agent_developer.planner import (
     Plan,
     PlanningAgent,
@@ -95,11 +105,14 @@ def test_cli_outputs_validated_json(
         payload = json.loads(request.content)
         assert request.url.path == "/v1/responses"
         assert payload["model"] == "test-model"
-        assert payload["input"] == "Add a CSV export."
+        instructions, feature_request = payload["input"]
+        assert instructions["role"] == "system"
+        assert feature_request == {"role": "user", "content": "Add a CSV export."}
         assert payload["store"] is False
         assert payload["text"]["format"]["type"] == "json_schema"
         return model_response({"type": "output_text", "text": json.dumps(PLAN_DATA)})
 
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MODEL", "test-model")
     with mock_openai(respond) as client:
@@ -129,41 +142,142 @@ def test_adapter_reports_unusable_responses(
             )
 
 
-def test_adapter_reports_api_failure_without_provider_details() -> None:
+@pytest.mark.parametrize(
+    ("provider_name", "status", "parameter", "hint"),
+    [
+        ("OpenAI", 401, None, "API key"),
+        ("GroqCloud", 429, None, "rate limits and available quota"),
+        (
+            "GroqCloud",
+            400,
+            "text.format.schema",
+            "rejected request field is text.format.schema",
+        ),
+    ],
+)
+def test_adapter_reports_api_failure_without_provider_details(
+    provider_name: str, status: int, parameter: str | None, hint: str
+) -> None:
+    calls = []
+
     def respond(_: httpx.Request) -> httpx.Response:
+        calls.append(status)
         return httpx.Response(
-            401, json={"error": {"message": "Private provider details"}}
+            status,
+            json={"error": {"message": "Private provider details", "param": parameter}},
         )
 
     with mock_openai(respond) as client:
-        with pytest.raises(PlanningError, match="OpenAI request failed") as error:
-            PlanningAgent(OpenAIPlanningModel(client, "test-model")).plan(
-                "Add CSV export."
-            )
+        model = OpenAIPlanningModel(client, "test-model", provider_name=provider_name)
+        with pytest.raises(
+            PlanningError, match=rf"{provider_name} request failed \(HTTP {status}\)"
+        ) as error:
+            PlanningAgent(model).plan("Add CSV export.")
 
+    assert hint in str(error.value)
+    assert "while generating the plan" in str(error.value)
     assert "Private provider details" not in str(error.value)
+    assert calls == [status]
 
 
-def test_cli_requires_configuration(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("recovers", [True, False])
+def test_groq_retries_a_json_generation_failure_once(recovers: bool) -> None:
+    calls = []
+    updated_source = 'separator = ","\n'
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if len(calls) == 1 or not recovers:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "code": "json_validate_failed",
+                        "message": "Failed to generate JSON.",
+                        "failed_generation": "Private draft text",
+                    }
+                },
+            )
+        return model_response(
+            {
+                "type": "output_text",
+                "text": json.dumps(
+                    {"summary": "Update separator.", "updated_source": updated_source}
+                ),
+            }
+        )
+
+    plan = Plan.model_validate(PLAN_DATA)
+    source = SourceFile(path="tasks.py", text='separator = ";"\n')
+    with mock_openai(respond) as client:
+        coder = CodingAgent(
+            OpenAICodingModel(client, "test-model", provider_name="GroqCloud")
+        )
+        if recovers:
+            proposal = coder.propose(plan=plan, source=source)
+            assert '+separator = ","' in proposal.patch
+        else:
+            with pytest.raises(CodingError, match="after one retry") as error:
+                coder.propose(plan=plan, source=source)
+            assert "while generating the code draft" in str(error.value)
+            assert "Private draft text" not in str(error.value)
+
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+
+
+@pytest.mark.parametrize(
+    ("provider", "key_name", "model_name"),
+    [
+        ("openai", "OPENAI_API_KEY", "OPENAI_MODEL"),
+        ("groq", "GROQ_API_KEY", "GROQ_MODEL"),
+    ],
+)
+def test_cli_requires_selected_provider_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    provider: str,
+    key_name: str,
+    model_name: str,
 ) -> None:
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-openai-model")
+    monkeypatch.delenv(key_name, raising=False)
+    monkeypatch.delenv(model_name, raising=False)
 
     assert cli.main(["Add a CSV export."]) == 2
-    assert "OPENAI_API_KEY and OPENAI_MODEL" in capsys.readouterr().err
+    assert f"{key_name} and {model_name}" in capsys.readouterr().err
 
 
+def test_cli_rejects_unknown_provider(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "unknown")
+
+    assert cli.main(["Add a CSV export."]) == 2
+    assert "Set LLM_PROVIDER to openai or groq" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_url"),
+    [
+        ("openai", "https://api.openai.com/v1/responses"),
+        ("groq", "https://api.groq.com/openai/v1/responses"),
+    ],
+)
 def test_cli_proposes_patch_without_writing_source(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
+    provider: str,
+    expected_url: str,
 ) -> None:
     source = tmp_path / "tasks.py"
     original = 'def export_csv(titles):\n    return ""\n'
     source.write_text(original, encoding="utf-8")
     change = {
-        "summary": "Write titles with the CSV writer.",
+        "summary": "Write titles with the CSV\u202fwriter.",
         "updated_source": (
             "import csv\nfrom io import StringIO\n\n\n"
             "def export_csv(titles):\n"
@@ -173,16 +287,31 @@ def test_cli_proposes_patch_without_writing_source(
         ),
     }
     calls = []
+    is_external_provider = provider != "openai"
 
     def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == expected_url
+        assert request.headers["Authorization"] == f"Bearer test-{provider}-key"
+        if is_external_provider:
+            assert "OpenAI-Organization" not in request.headers
+            assert "OpenAI-Project" not in request.headers
+            assert "X-Private-Header" not in request.headers
         payload = json.loads(request.content)
+        assert payload["model"] == f"test-{provider}-model"
+        if provider == "groq":
+            assert "store" not in payload
+        else:
+            assert payload["store"] is False
+        instructions, user_input = payload["input"]
+        assert instructions["role"] == "system"
+        assert user_input["role"] == "user"
         schema_name = payload["text"]["format"]["name"]
         calls.append(schema_name)
         if schema_name == "Plan":
-            assert payload["input"] == "Add a CSV export."
+            assert user_input["content"] == "Add a CSV export."
             result = PLAN_DATA
         else:
-            assert json.loads(payload["input"]) == {
+            assert json.loads(user_input["content"]) == {
                 "plan": PLAN_DATA,
                 "path": "tasks.py",
                 "source": original,
@@ -190,16 +319,39 @@ def test_cli_proposes_patch_without_writing_source(
             result = change
         return model_response({"type": "output_text", "text": json.dumps(result)})
 
+    client_type = ExternalResponsesClient if is_external_provider else OpenAI
+
+    def create_client(
+        *, api_key: str, base_url: str, timeout: float, max_retries: int
+    ) -> OpenAI:
+        return client_type(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            max_retries=max_retries,
+            http_client=httpx.Client(transport=httpx.MockTransport(respond)),
+        )
+
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("OPENAI_MODEL", "test-model")
-    with mock_openai(respond) as client:
-        monkeypatch.setattr(cli, "OpenAI", Mock(return_value=client))
-        assert cli.main(["Add a CSV export.", "--source", "tasks.py"]) == 0
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-openai-model")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("GROQ_MODEL", "test-groq-model")
+    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
+    if is_external_provider:
+        monkeypatch.setenv("OPENAI_ORG_ID", "test-openai-org")
+        monkeypatch.setenv("OPENAI_PROJECT_ID", "test-openai-project")
+        monkeypatch.setenv(
+            "OPENAI_CUSTOM_HEADERS",
+            "Authorization: Bearer wrong-key\nX-Private-Header: private",
+        )
+    monkeypatch.setattr(cli, client_type.__name__, create_client)
+    assert cli.main(["Add a CSV export.", "--source", "tasks.py"]) == 0
 
     assert calls == ["Plan", "CodeDraft"]
     captured = capsys.readouterr()
-    result = json.loads(captured.out)
+    result = json.loads(captured.out.encode("cp1252"))
     assert result["plan"] == PLAN_DATA
     assert result["proposal"]["path"] == "tasks.py"
     assert result["proposal"]["summary"] == change["summary"]

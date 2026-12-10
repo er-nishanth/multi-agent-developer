@@ -15,7 +15,18 @@
 - Added a two-node LangGraph workflow that hands the validated plan to a Coding Agent. The agent produces a proposed diff for one selected Python file. The CLI uses it when `--source` is provided.
 - Added mocked tests for the full CLI flow, a planning failure, and diff formatting for a file with no final newline.
 - All 14 tests, Ruff lint and format checks, and `pip check` passed locally. Git parsed the sample patch successfully.
+- Merged Phase 2 into `develop` after its GitHub Actions run passed. [Pull request #2](https://github.com/er-nishanth/multi-agent-developer/pull/2)
+
+## Model providers
+
+- Added `LLM_PROVIDER=groq` on `feature/llm-providers`. Both agents share the existing SDK and their original typed interfaces.
+- Added mocked end-to-end coverage for GroqCloud's endpoint, credentials, and structured patch output. API errors now report the HTTP status and a short hint.
+- All 21 tests, Ruff checks, and `pip check` passed locally.
+- The first live GroqCloud Planning Agent run succeeded. The user ran the CSV export prompt and shared the validated JSON plan with seven tasks and five acceptance criteria.
+- The live patch workflow reached JSON output and hit a Windows encoding error. The CLI now emits ASCII-safe JSON, and the mocked workflow verifies that the original Unicode text survives decoding.
+- A later live patch attempt returned HTTP 400. Errors now identify the failing output and any recognized request field. The adapter retries a reported GroqCloud JSON generation failure once. The specific cause of the live 400 remains unverified.
+- The live GroqCloud rerun returned a complete CSV export patch. Git parsed the diff, and review by inspection confirmed the header, empty-list behavior, and CSV quoting. The source fixture still contains the original stub.
 
 ## Next session
 
-Try a synthetic plan and patch with an authorized OpenAI model, then compare the output with the acceptance criteria. Once authorized, push `feature/coding-agent` and open a pull request into `develop`. Docker engine access is needed for the testing phase.
+Bring the GroqCloud integration and Phase 3 Testing Agent together on `develop` after review.

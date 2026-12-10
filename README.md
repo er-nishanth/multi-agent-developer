@@ -11,20 +11,43 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
 ```
 
-For a live run, enter your OpenAI API key when PowerShell prompts and choose a model with Structured Outputs that your API project can access. The CLI reads the key and model from this PowerShell session's environment. `.env.example` lists the required variables. [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
+## Select a model provider
+
+Choose a model with Structured Outputs that your API project can access. The CLI reads the selected provider's credentials from this PowerShell session. `.env.example` lists the available variables.
+
+### GroqCloud
+
+Set `LLM_PROVIDER` to `groq` to use a GroqCloud API key for both agents. Groq lists `openai/gpt-oss-120b` on its free plan. [Groq free limits](https://console.groq.com/docs/rate-limits) · [Groq Responses API](https://console.groq.com/docs/responses-api)
 
 ```powershell
+$env:LLM_PROVIDER = 'groq'
+$credential = Get-Credential -UserName 'groq' -Message 'Enter your GroqCloud API key as the password'
+$env:GROQ_API_KEY = $credential.GetNetworkCredential().Password
+$env:GROQ_MODEL = 'openai/gpt-oss-120b'
+```
+
+### OpenAI
+
+The CLI defaults to `openai` when `LLM_PROVIDER` is unset. [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+```powershell
+$env:LLM_PROVIDER = 'openai'
 $credential = Get-Credential -UserName 'openai' -Message 'Enter your OpenAI API key as the password'
 $env:OPENAI_API_KEY = $credential.GetNetworkCredential().Password
 $env:OPENAI_MODEL = '<your-model-id>'
+```
+
+## Generate a plan
+
+```powershell
 .\.venv\Scripts\python.exe -m multi_agent_developer.cli 'Add a CSV export to a to-do list app.'
 ```
 
-A live run sends the request to OpenAI. Use synthetic requests when learning. The tests below run with mocked responses and require no API key.
+A live run sends the request to the selected provider. Use synthetic requests when learning. The tests below run with mocked responses and require no API key.
 
 ## Propose a patch for a Python file
 
-Set the same OpenAI environment variables as above and select a small UTF-8 Python file. The workflow sends that file's contents to OpenAI along with the validated plan. It prints the plan and proposed diff for review and leaves the source file unchanged. Replace `tasks.py` with a file you want to use.
+Use the same provider configuration and select a small UTF-8 Python file. The workflow sends that file's contents and the validated plan to the selected provider. It prints the plan and proposed diff for review. Replace `tasks.py` with a file you want to use.
 
 ```powershell
 $result = .\.venv\Scripts\python.exe -m multi_agent_developer.cli `
