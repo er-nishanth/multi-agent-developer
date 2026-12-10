@@ -21,3 +21,14 @@ Write three acceptance criteria for a CSV export of a to-do list. Include one un
 ### Independent exercise
 
 Open `test_cli_proposes_patch_without_writing_source` and trace the request through the two mocked responses. Add an acceptance criterion that CSV output includes a header. Before changing the mocked draft, write down the extra line you would expect to see in the patch.
+
+## Phase 3
+
+- **Execution boundary.** The host reads source and tests as strings. The container writes those strings to `candidate.py` and `test_candidate.py`, then starts Pytest. Trace where Python first imports the candidate.
+- **Exit codes.** Pytest exit code `1` means tests failed. Docker exit code `125` means Docker could not start the container. The Testing Agent can report these as different results.
+- **Isolation.** The runner uses a read-only image and a bounded writable temporary filesystem. It receives code through stdin, runs as a non-root user, and disables network access during tests.
+- **Conditional edge.** `--tests` puts test text into graph state. After coding, LangGraph uses the state's test input to choose whether to invoke the Testing Agent. The test result belongs to the candidate that produced the displayed diff.
+
+### Independent exercise
+
+Write a test that imports a function from `candidate` and checks one expected result. Predict the JSON test status and process exit code when you change that expected result to an incorrect value. Run both versions through the Docker-backed CLI, then compare the proposed patch across runs.

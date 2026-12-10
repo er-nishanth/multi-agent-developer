@@ -30,9 +30,23 @@ The graph state starts with the request and selected source file. The planning n
 
 The Coding Agent requests proposed source through a typed model interface. Python computes the unified diff from the original and proposed text. The CLI outputs the plan, path, summary, and diff as JSON for review. The workflow reads only the explicitly selected source file and returns its patch as data.
 
+## Phase 3
+
+```mermaid
+flowchart LR
+    Files[Candidate source and Pytest file] --> Agent[Testing Agent]
+    Agent --> Runner[Docker runner]
+    Runner --> Container[Disposable Pytest container]
+    Container --> Report[Test result]
+```
+
+The Testing Agent accepts file contents as data and delegates to a `TestRunner` interface. The Docker runner starts a fresh non-root container for each submission and passes both texts through stdin. The container writes them to a bounded temporary directory, runs Pytest, and returns an exit code. Host runner code translates that code into a typed result and requests container removal if a run times out. A fake runner and mocked Docker calls make routine testing independent of a local Docker engine.
+
+The feature workflow takes the testing edge when `--tests` is supplied with `--source`. The coding node produces both a reviewable diff and the proposed source. The testing node receives that source and the test file in graph state and returns `test_result`. The public workflow output includes the plan, patch proposal, and optional test result. The test file stays inside the runner boundary.
+
 ## Later phases
 
-Testing will consume proposed changes and report results. Reviewing will record findings and can request a bounded revision. A disposable Docker runner will execute generated code with resource limits, no network, and no access to host credentials or the working tree. SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
+Reviewing will use the plan, proposed patch, and test result to record findings or request a bounded revision. SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
 
 | Week | Milestone | Practice exercise |
 | --- | --- | --- |
