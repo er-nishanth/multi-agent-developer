@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -158,6 +160,14 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+
+# Local run data and credentials
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key
 
 # Conda environments
 conda-meta/
