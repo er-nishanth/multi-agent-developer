@@ -2,6 +2,40 @@
 
 A Python learning project that builds a software development workflow with Planning, Coding, Testing, and Reviewing agents. Phase 1 generates a JSON plan with ordered tasks, acceptance criteria, and open questions. Phase 2 uses LangGraph to pass the plan to a Coding Agent that proposes a patch for one selected Python file.
 
+## Review a tested proposal
+
+After configuring GroqCloud and building the Phase 3 testing image, add `--review` to a tested workflow. Substitute the paths to your own Python source and Pytest file.
+
+```powershell
+.\.venv\Scripts\python.exe -m multi_agent_developer.cli "Add CSV export with a title header." --source tasks.py --tests test_csv.py --review
+```
+
+The CLI sends the plan, diff proposal, and Docker result to the selected model for one review. Read `review.findings` for evidence and suggested fixes. Exit code 0 means ready for human review, 1 means changes requested or a model call failed, and 2 indicates a configuration, input, or test-runner issue. The patch remains a proposal.
+
+### Record your decision
+
+Save the JSON object printed by `--review` as UTF-8 in `$demo\review.json`. For an existing run, copy from the opening brace through the closing brace. For a new run, append `| Set-Content -Encoding utf8 "$demo\review.json"` to the review command and choose a fresh filename for each report.
+
+Inspect the saved patch and findings, then choose one command in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m multi_agent_developer.decision_cli "$demo\review.json" approve
+.\.venv\Scripts\python.exe -m multi_agent_developer.decision_cli "$demo\review.json" request-revision --reason "Add coverage for titles containing line breaks."
+```
+
+Both commands print a JSON decision record containing the reviewed proposal and the SHA-256 digest of the input report. To keep the record, append `| Set-Content -Encoding utf8 "$demo\decision.json"` to your chosen command, using a separate output file. Approval requires passing tests. To approve despite a reviewer's change request, explain your judgment with `--reason`.
+
+### Run one revision
+
+Supply a saved `request-revision` decision, the same original source, and a Pytest file covering both the original behavior and the requested change. For the CSV demo, `$source` is the path to the original temporary `tasks.py`. The separate example decision asks for a `TypeError` when a title is not a string.
+
+```powershell
+$revised = .\.venv\Scripts\python.exe -m multi_agent_developer.cli --revise .\demo\revision-request.json --source $source --tests .\demo\test_csv_revision.py
+if ($revised) { $revised | Set-Content -Encoding utf8 .\demo\revised-review.json }
+```
+
+Inspect the new report before using the decision CLI again. Each invocation produces at most one candidate and stops after testing and reviewing it. A decision on an already revised report cannot start another revision. Starting a separate run from the original decision is an explicit rerun.
+
 ## Set up the project
 
 From the repository root in PowerShell, create a virtual environment with your working Python installation. If `python` resolves to the Windows Store alias, use the full path to the installed `python.exe` in the first command.

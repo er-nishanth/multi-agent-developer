@@ -35,6 +35,26 @@
 - Connected the Testing Agent to LangGraph. The CLI uses the optional `--tests` flag to test the proposed source in Docker and return `test_result` alongside the plan and patch.
 - All 28 local tests and both Ruff checks passed in the Phase 3 worktree. An end-to-end CLI run with mocked model responses and real Docker returned the expected `passed` and `failed` results.
 
+## Phase 4
+
+- Added one opt-in review pass after Docker testing on `feature/reviewing-agent`. The CLI reports findings and a recommendation. Review uses the configured model provider.
+- Added mocked CLI coverage for passing, failing and timed-out runs, including a passing run with a blocking finding.
+- All 46 tests passed locally. Ruff lint and formatting checks passed.
+- The live GroqCloud and Docker CSV run reached all four agents. Pytest returned exit code 1 and review requested changes. The plan and patch placed all titles in one data row while the fixture expects one row per title. The model also misidentified valid Python 3.14 f-string syntax as a failure cause.
+
+- The live rerun with one row per title passed Docker Pytest (exit code 0). Review requested changes based on an inferred LF-only requirement. The request allows standard CSV record endings and the tests compare parsed rows. This is a false blocking finding.
+- Passed the original request to the reviewer and clarified the evidence needed to block a patch. Two mocked CSV cases cover advisory and blocking findings for the same patch under different requirements. All 48 tests and both Ruff checks passed.
+
+- The user repeated the live GroqCloud CSV run with the updated guidance. The candidate used the default CSV writer, Docker Pytest passed (exit code 0), and the reviewer returned empty findings and `ready_for_human_review`.
+
+- Added the offline human decision CLI and eight test cases. All 56 tests and both Ruff checks passed. The decision record includes the reviewed patch and input report digest.
+
+- Added one revision attempt from a saved decision, a separate CSV demo decision, and a Docker test fixture covering non-string titles and existing behavior. Mocked CLI tests verify exactly one coding, testing and review pass for both passing and failing tests, and rejection of a second revision from the resulting report.
+
+- The live GroqCloud revision added a TypeError for non-string titles. Docker Pytest passed and the reviewer returned no findings. The parent digest in the saved revised review matches the original report.
+
+- Recorded approval of the revised CSV report and verified its SHA-256 digest. The revision request and Docker test are reusable demo inputs. Approval records and generated reports stay local.
+
 ## Next session
 
-Verify GroqCloud planning, coding, and Docker-backed testing on the same integrated branch. Phase 4 will use the plan, patch, and test result as inputs to the Reviewing Agent.
+Commit the reviewed Phase 4 changes after approval, then complete the Week 4 CrewAI planning comparison.

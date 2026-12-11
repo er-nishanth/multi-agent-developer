@@ -162,6 +162,8 @@ env.bak/
 venv.bak/
 
 # Local run data and credentials
+demo/*.json
+!demo/revision-request.json
 *.sqlite
 *.sqlite-*
 *.sqlite3
