@@ -50,3 +50,21 @@ The live rerun proposed a CSV writer that writes the `title` header before loopi
 ### Independent exercise
 
 Write a test that imports a function from `candidate` and checks one expected result. Predict the JSON test status and process exit code when you change that expected result to an incorrect value. Run both versions through the Docker-backed CLI, then compare the proposed patch across runs.
+
+## Phase 4 — Reviewing a tested patch
+
+The Reviewing Agent compares the proposed diff with the plan. Docker reports what happened during the supplied tests. Python combines that result with the model's findings to decide whether to request changes. A single blocking finding is enough. Advisory findings can accompany a proposal that is ready for human review.
+
+### Independent exercise
+
+A CSV test passes for one simple title. The plan requires a header even for an empty list, and the patch returns an empty string for that case. Write a finding that names the requirement, cites the conflicting behavior, and proposes a fix. Predict the recommendation, then write the missing test assertion.
+
+In the successful live example, the writer emitted the header before the loop and wrapped each title in a single-field row. Trace those two statements for an empty list and for a title containing a comma. That gives a human reviewer a reason to accept the proposal beyond the green test result.
+
+To practice reviewing requirements, compare “return standard CSV” with “return CSV with LF-only line endings.” For the same passing patch that emits CRLF, decide whether either request justifies a blocking finding. Write one assertion that checks parsed rows and one that checks the exact record ending.
+
+### Human decision exercise
+
+For the revision demo, predict what the original CSV writer does with an integer title. Inspect the revised patch for the requested TypeError and check that valid titles still round-trip. Compare the two reports and identify which one your earlier approval covers.
+
+Save the successful CSV review and inspect the patch. Request a revision with one specific reason, then compare the patch and test result in the printed decision record with the saved report. Explain why generating a new candidate would require a new test run before approval.

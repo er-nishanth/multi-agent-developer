@@ -28,6 +28,12 @@ class CodeProposal(BaseModel):
     patch: str
 
 
+class RevisionRequest(BaseModel):
+    previous_proposal: CodeProposal
+    reason: NonEmptyText
+    parent_report_sha256: str
+
+
 @dataclass(frozen=True)
 class CandidateChange:
     proposal: CodeProposal
@@ -40,7 +46,12 @@ class CodingError(RuntimeError):
 
 class CodingModel(Protocol):
     def generate_code(
-        self, *, instructions: str, plan: Plan, source: SourceFile
+        self,
+        *,
+        instructions: str,
+        plan: Plan,
+        source: SourceFile,
+        revision: RevisionRequest | None = None,
     ) -> CodeDraft: ...
 
 
@@ -62,10 +73,22 @@ class CodingAgent:
     def propose(self, *, plan: Plan, source: SourceFile) -> CodeProposal:
         return self.propose_candidate(plan=plan, source=source).proposal
 
-    def propose_candidate(self, *, plan: Plan, source: SourceFile) -> CandidateChange:
-        draft = self._model.generate_code(
-            instructions=CODING_INSTRUCTIONS, plan=plan, source=source
-        )
+    def propose_candidate(
+        self, *, plan: Plan, source: SourceFile, revision: RevisionRequest | None = None
+    ) -> CandidateChange:
+        if revision is None:
+            draft = self._model.generate_code(
+                instructions=CODING_INSTRUCTIONS, plan=plan, source=source
+            )
+        else:
+            draft = self._model.generate_code(
+                instructions=CODING_INSTRUCTIONS
+                + " Revise the previous proposal to address the human reason. "
+                "Return the complete candidate based on the supplied original source.",
+                plan=plan,
+                source=source,
+                revision=revision,
+            )
         original_source = source.text.replace("\r\n", "\n")
         updated_source = draft.updated_source.replace("\r\n", "\n")
         diff_lines = unified_diff(

@@ -4,6 +4,12 @@
 
 ### Added
 
+- A `--revise` workflow that starts from a human revision request and produces one newly tested and reviewed proposal.
+
+- An offline decision CLI records human approval or a reasoned revision request for a saved review.
+
+- Optional `--review` step for tested patches with evidence, suggested fixes, and a recommendation for human review.
+
 - A Planning Agent CLI that turns a feature request into a validated JSON plan.
 - An OpenAI Responses API adapter and a typed interface for future providers.
 - Mocked planner and adapter tests, plus GitHub Actions configuration for Pytest and Ruff.
@@ -14,6 +20,8 @@
 - GroqCloud provider selection for both agents using `LLM_PROVIDER=groq`, `GROQ_API_KEY`, and `GROQ_MODEL`.
 
 ### Changed
+
+- The reviewer sees the original feature request and asks for concrete evidence before marking a finding as blocking.
 
 - API errors include the HTTP status and a hint when a provider returns an unsuccessful response.
 

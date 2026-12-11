@@ -44,9 +44,17 @@ The Testing Agent accepts file contents as data and delegates to a `TestRunner` 
 
 The feature workflow takes the testing edge when `--tests` is supplied with `--source`. The coding node produces both a reviewable diff and the proposed source. The testing node receives that source and the test file in graph state and returns `test_result`. The public workflow output includes the plan, patch proposal, and optional test result. The test file stays inside the runner boundary.
 
+## Phase 4
+
+With `--review`, LangGraph moves from testing to reviewing. The reviewer receives the original feature request, plan, proposed patch and test result. It uses the request to check assumptions introduced by the planner. The selected provider returns findings with severity, evidence and a suggested fix. Python derives the recommendation and adds a blocking finding for any test status other than `passed`. A passing run with zero blocking findings is ready for a human decision. This first pass ends at the recommendation.
+
+The separate decision CLI reads a saved workflow report in one pass. It records the human choice alongside the proposal, test result, review, and digest of the input bytes. The digest identifies the saved file. Its provenance depends on keeping the original CLI output.
+
+On revision, LangGraph starts directly at coding with the saved plan, previous proposal, original source, and human reason. Testing and reviewing consume the new candidate. The report carries the previous report digest and ends at the next human decision. The graph has no retry edge.
+
 ## Later phases
 
-Reviewing will use the plan, proposed patch, and test result to record findings or request a bounded revision. SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
+SQLite will store run results, FastAPI will expose the workflow, and Streamlit will show its progress.
 
 | Week | Milestone | Practice exercise |
 | --- | --- | --- |

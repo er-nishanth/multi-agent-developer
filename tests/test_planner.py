@@ -8,9 +8,10 @@ import pytest
 from openai import OpenAI
 from pydantic import ValidationError
 
-from multi_agent_developer import cli, testing
+from multi_agent_developer import cli, decision_cli, testing
 from multi_agent_developer.coder import (
     CodeDraft,
+    CodeProposal,
     CodingAgent,
     CodingError,
     CodingModel,
@@ -20,6 +21,7 @@ from multi_agent_developer.openai_adapter import (
     ExternalResponsesClient,
     OpenAICodingModel,
     OpenAIPlanningModel,
+    OpenAIReviewModel,
 )
 from multi_agent_developer.planner import (
     Plan,
@@ -27,6 +29,7 @@ from multi_agent_developer.planner import (
     PlanningError,
     PlanningModel,
 )
+from multi_agent_developer.reviewer import ReviewingAgent
 from multi_agent_developer.workflow import FeatureWorkflow
 
 PLAN_DATA = {
@@ -46,6 +49,47 @@ def mock_openai(handler: Callable[[httpx.Request], httpx.Response]) -> OpenAI:
         max_retries=0,
         http_client=httpx.Client(transport=httpx.MockTransport(handler)),
     )
+
+
+@pytest.mark.parametrize(
+    ("request_text", "severity", "recommendation"),
+    [
+        ("Return standard CSV.", "advisory", "ready_for_human_review"),
+        ("Return CSV with LF-only line endings.", "blocking", "request_changes"),
+    ],
+)
+def test_csv_line_ending_review(
+    request_text: str, severity: str, recommendation: str
+) -> None:
+    plan = Plan.model_validate(PLAN_DATA)
+    proposal = CodeProposal(
+        path="tasks.py",
+        summary="Write CSV rows.",
+        patch="@@ -1 +1 @@\n-writer = None\n+writer = csv.writer(output)\n",
+    )
+    test_result = testing.TestResult(
+        status=testing.RunStatus.PASSED, message="Pytest passed."
+    )
+
+    def respond(http_request: httpx.Request) -> httpx.Response:
+        instructions, data = json.loads(http_request.content)["input"]
+        assert "explicit requirement" in instructions["content"]
+        assert json.loads(data["content"])["request"] == request_text
+        finding = {
+            "severity": severity,
+            "evidence": "The default CSV writer emits CRLF after the header.",
+            "suggested_fix": "Specify LF if LF-only output is required.",
+        }
+        return model_response(
+            {"type": "output_text", "text": json.dumps({"findings": [finding]})}
+        )
+
+    with mock_openai(respond) as client:
+        review = ReviewingAgent(OpenAIReviewModel(client, "test-model")).review(
+            request=request_text, plan=plan, proposal=proposal, test_result=test_result
+        )
+    assert review.recommendation == recommendation
+    assert review.findings[0].severity == severity
 
 
 def model_response(
@@ -275,6 +319,7 @@ def test_cli_rejects_unknown_provider(
         (testing.RunStatus.TIMED_OUT, None, 2),
     ],
 )
+@pytest.mark.parametrize("review_requested", [False, True])
 def test_cli_proposes_patch_without_writing_source(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -284,6 +329,7 @@ def test_cli_proposes_patch_without_writing_source(
     test_status: testing.RunStatus | None,
     runner_exit_code: int | None,
     cli_exit_code: int,
+    review_requested: bool,
 ) -> None:
     source = tmp_path / "tasks.py"
     original = 'def export_csv(titles):\n    return ""\n'
@@ -313,6 +359,14 @@ def test_cli_proposes_patch_without_writing_source(
             test_source, encoding="utf-8", newline="\n"
         )
         arguments.extend(["--tests", "test_csv.py"])
+    if review_requested:
+        arguments.append("--review")
+        if test_status is None:
+            with pytest.raises(SystemExit) as error:
+                cli.main(arguments)
+            assert error.value.code == 2
+            assert "--review requires" in capsys.readouterr().err
+            return
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == expected_url
@@ -335,6 +389,22 @@ def test_cli_proposes_patch_without_writing_source(
         if schema_name == "Plan":
             assert user_input["content"] == "Add a CSV export."
             result = PLAN_DATA
+        elif schema_name == "ReviewFindings":
+            data = json.loads(user_input["content"])
+            assert set(data) == {"request", "plan", "proposal", "test_result"}
+            assert data["request"] == "Add a CSV export."
+            assert data["plan"] == PLAN_DATA
+            assert "+    return output.getvalue()" in data["proposal"]["patch"]
+            assert data["test_result"]["status"] == test_status.value
+            result = {"findings": []}
+            if provider == "groq":
+                result["findings"].append(
+                    {
+                        "severity": "blocking",
+                        "evidence": "Missing header row.",
+                        "suggested_fix": "Write the header before the titles.",
+                    }
+                )
         else:
             assert json.loads(user_input["content"]) == {
                 "plan": PLAN_DATA,
@@ -372,12 +442,23 @@ def test_cli_proposes_patch_without_writing_source(
             "Authorization: Bearer wrong-key\nX-Private-Header: private",
         )
     monkeypatch.setattr(cli, client_type.__name__, create_client)
-    assert cli.main(arguments) == cli_exit_code
+    expected_code = cli_exit_code or int(review_requested and provider == "groq")
+    assert cli.main(arguments) == expected_code
 
-    assert calls == ["Plan", "CodeDraft"]
+    assert calls == ["Plan", "CodeDraft"] + (
+        ["ReviewFindings"] if review_requested else []
+    )
     captured = capsys.readouterr()
     result = json.loads(captured.out.encode("cp1252"))
     assert result["plan"] == PLAN_DATA
+    if review_requested:
+        blocked = test_status != testing.RunStatus.PASSED or provider == "groq"
+        assert result["review"]["recommendation"] == (
+            "request_changes" if blocked else "ready_for_human_review"
+        )
+        assert bool(result["review"]["findings"]) == blocked
+    else:
+        assert "review" not in result
     assert result["proposal"]["path"] == "tasks.py"
     assert result["proposal"]["summary"] == change["summary"]
     assert "+    return output.getvalue()" in result["proposal"]["patch"]
@@ -441,3 +522,104 @@ def test_patch_preserves_missing_final_newline() -> None:
         "--- a/tasks.py\n+++ b/tasks.py\n@@ -1 +1 @@\n"
         '-separator = ";"\n\\ No newline at end of file\n+separator = ","\n'
     )
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_cli_revises_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    passed: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "tasks.py"
+    original = "def export_csv(titles):\n    pass\n"
+    source.write_text(original, encoding="utf-8")
+    tests = "from candidate import export_csv\nimport pytest\ndef test_bad_title():\n    with pytest.raises(TypeError):\n        export_csv([3])\n"
+    (tmp_path / "test_csv.py").write_text(tests, encoding="utf-8", newline="\n")
+    previous = {
+        "path": "tasks.py",
+        "summary": "Original export",
+        "patch": "+writer.writerow([title])",
+    }
+    report = {
+        "plan": PLAN_DATA,
+        "proposal": previous,
+        "test_result": {"status": "passed", "message": "Passed"},
+        "review": {"findings": [], "recommendation": "ready_for_human_review"},
+    }
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    reason = "Reject non-string titles with TypeError."
+    decision_path = tmp_path / "decision.json"
+
+    def request_revision() -> None:
+        assert (
+            decision_cli.main(
+                [str(report_path), "request-revision", "--reason", reason]
+            )
+            == 0
+        )
+        decision_path.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    request_revision()
+    candidate = 'def export_csv(titles):\n    raise TypeError("invalid title")\n'
+    events = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        name = payload["text"]["format"]["name"]
+        events.append(name)
+        data = json.loads(payload["input"][1]["content"])
+        if name == "CodeDraft":
+            assert data["source"] == original
+            assert data["revision"]["previous_proposal"] == previous
+            assert data["revision"]["reason"] == reason
+            result = {"summary": "Validate titles", "updated_source": candidate}
+        else:
+            assert name == "ReviewFindings"
+            assert reason in data["request"]
+            assert data["test_result"]["status"] == ("passed" if passed else "failed")
+            assert "+    raise TypeError" in data["proposal"]["patch"]
+            result = {"findings": []}
+        return model_response({"type": "output_text", "text": json.dumps(result)})
+
+    def run_candidate(*, source: str, tests: str) -> testing.TestResult:
+        events.append("Docker")
+        assert source == candidate
+        assert tests == (tmp_path / "test_csv.py").read_text()
+        return testing.TestResult(
+            status="passed" if passed else "failed", message="Mocked run"
+        )
+
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_MODEL", "test-model")
+    monkeypatch.setattr(
+        cli, "ExternalResponsesClient", lambda **kwargs: mock_openai(respond)
+    )
+    monkeypatch.setattr(cli, "DockerPytestRunner", lambda: Mock(run=run_candidate))
+    args = [
+        "--revise",
+        str(decision_path),
+        "--source",
+        str(source),
+        "--tests",
+        "test_csv.py",
+    ]
+    assert cli.main(args) == (0 if passed else 1)
+    revised = json.loads(capsys.readouterr().out)
+    assert (
+        revised["revision"]["parent_report_sha256"]
+        == json.loads(decision_path.read_bytes())["report_sha256"]
+    )
+    assert revised["review"]["recommendation"] == (
+        "ready_for_human_review" if passed else "request_changes"
+    )
+    assert "decision" not in revised
+    assert source.read_text() == original
+    report_path.write_text(json.dumps(revised), encoding="utf-8")
+    request_revision()
+    assert cli.main(args) == 2
+    assert "already used" in capsys.readouterr().err
+    assert events == ["CodeDraft", "Docker", "ReviewFindings"]

@@ -9,15 +9,23 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from multi_agent_developer.coder import CodingAgent, CodingError, SourceFile
+from multi_agent_developer.coder import (
+    CodingAgent,
+    CodingError,
+    RevisionRequest,
+    SourceFile,
+)
+from multi_agent_developer.decision_cli import DecisionRecord
 from multi_agent_developer.docker_runner import DockerPytestRunner
 from multi_agent_developer.openai_adapter import (
     GROQ_PROVIDER_NAME,
     ExternalResponsesClient,
     OpenAICodingModel,
     OpenAIPlanningModel,
+    OpenAIReviewModel,
 )
 from multi_agent_developer.planner import PlanningAgent, PlanningError
+from multi_agent_developer.reviewer import ReviewError, ReviewingAgent
 from multi_agent_developer.testing import TestingAgent, testing_exit_code
 from multi_agent_developer.testing_files import read_testing_file
 from multi_agent_developer.workflow import FeatureProposal, FeatureWorkflow
@@ -67,7 +75,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Generate a JSON plan and optionally propose a patch for a Python file.",
         epilog="Set LLM_PROVIDER to openai (default) or groq.",
     )
-    parser.add_argument("request", help="Feature request in plain language")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("request", nargs="?", help="Feature request in plain language")
+    mode.add_argument(
+        "--revise",
+        type=Path,
+        help="Make one revision from a saved request-revision decision",
+    )
     parser.add_argument(
         "--source", type=Path, help="Python file to use for a proposed patch"
     )
@@ -76,7 +90,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Pytest file that imports from candidate (requires --source)",
     )
+    parser.add_argument(
+        "--review",
+        action="store_true",
+        help="Review the tested patch (requires --tests)",
+    )
     args = parser.parse_args(argv)
+    if args.revise:
+        if args.source is None or args.tests is None:
+            parser.error("--revise requires --source and --tests.")
+        args.review = True
+    if args.review and args.tests is None:
+        parser.error("--review requires --tests and --source.")
     if args.tests is not None and args.source is None:
         parser.error("--tests requires --source.")
 
@@ -96,6 +121,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        decision = None
+        if args.revise:
+            try:
+                decision = DecisionRecord.model_validate_json(
+                    args.revise.read_text(encoding="utf-8-sig")
+                )
+            except (OSError, ValueError):
+                raise ValueError(
+                    "Supply a readable UTF-8 decision record from decision_cli."
+                ) from None
+            if decision.decision != "request-revision" or not decision.reason.strip():
+                raise ValueError(
+                    "Revision requires a request-revision decision with a reason."
+                )
         source = _read_source(args.source) if args.source is not None else None
         tests = read_testing_file(args.tests) if args.tests is not None else None
         client_type = OpenAI if provider_name == "openai" else ExternalResponsesClient
@@ -122,19 +161,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                     ),
                     tester=tester,
+                    reviewer=ReviewingAgent(
+                        OpenAIReviewModel(
+                            client, model, provider_name=provider.display_name
+                        )
+                    )
+                    if args.review
+                    else None,
                 )
-                result = workflow.propose(args.request, source, tests=tests)
+                if decision is None:
+                    result = workflow.propose(args.request, source, tests=tests)
+                else:
+                    revision = RevisionRequest(
+                        previous_proposal=decision.report.proposal,
+                        reason=decision.reason,
+                        parent_report_sha256=decision.report_sha256,
+                    )
+                    result = workflow.revise(decision.report, revision, source, tests)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
-    except (PlanningError, CodingError) as error:
+    except (PlanningError, CodingError, ReviewError) as error:
         print(error, file=sys.stderr)
         return 1
 
     # Captured stdout can use a legacy Windows code page in PowerShell.
     print(result.model_dump_json(indent=2, ensure_ascii=True))
     if isinstance(result, FeatureProposal) and result.test_result is not None:
-        return testing_exit_code(result.test_result.status)
+        test_code = testing_exit_code(result.test_result.status)
+        if result.review and result.review.recommendation == "request_changes":
+            return test_code or 1
+        return test_code
     return 0
 
 

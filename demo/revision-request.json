@@ -1,0 +1,60 @@
+{
+  "decision": "request-revision",
+  "reason": "Reject non-string titles with a TypeError.",
+  "report_sha256": "45e86f346f835b30d3c2a5ab0c71157eef725786f9e132411081a17e35a43272",
+  "report": {
+    "review": {
+      "findings": [],
+      "recommendation": "ready_for_human_review"
+    },
+    "plan": {
+      "goal": "Implement export_csv(titles) using Python csv.writer to output a CSV with a single 'title' column, preserving order, commas, and quotes, and handling empty input by writing only the header row.",
+      "tasks": [
+        {
+          "title": "Add required imports",
+          "description": "Import the csv module and io.StringIO in the target Python file to enable CSV writing to an in\u2011memory buffer."
+        },
+        {
+          "title": "Define export_csv function signature",
+          "description": "Create a function named export_csv that accepts a single argument 'titles' (list of strings) and returns a string containing the CSV data."
+        },
+        {
+          "title": "Create CSV writer with proper quoting",
+          "description": "Within export_csv, instantiate a StringIO buffer, then create a csv.writer with quoting=csv.QUOTE_MINIMAL (default) to ensure commas and double quotes in titles are escaped according to CSV rules."
+        },
+        {
+          "title": "Write header row",
+          "description": "Use the writer to write a single header row containing the field name 'title'."
+        },
+        {
+          "title": "Write title rows preserving order",
+          "description": "Iterate over the 'titles' list in order and write each title as a one\u2011element row using the CSV writer."
+        },
+        {
+          "title": "Return CSV string",
+          "description": "After writing all rows, retrieve the CSV content from the StringIO buffer via getvalue() and return it."
+        }
+      ],
+      "acceptance_criteria": [
+        "Calling export_csv(['Alpha']) returns a CSV string whose first line is exactly 'title' followed by a newline, and the second line contains 'Alpha' correctly escaped (e.g., 'Alpha' or \"Alpha\" depending on quoting) and ends with a newline.",
+        "Calling export_csv(['Hello, world', 'She said \"Hi\"']) returns a CSV string where the header is present, the first data row correctly quotes the comma (e.g., \"Hello, world\"), and the second data row correctly escapes the double quotes (e.g., \"She said \"\"Hi\"\"\").",
+        "The order of rows in the output matches the order of titles in the input list.",
+        "Calling export_csv([]) returns a CSV string containing only the header line 'title' followed by a newline and no additional rows.",
+        "The function returns a string (type str) and does not write to the filesystem."
+      ],
+      "open_questions": [
+        "Should export_csv write directly to a file path provided by the caller, or is returning a CSV string the desired behavior?"
+      ]
+    },
+    "proposal": {
+      "path": "tasks.py",
+      "summary": "Implemented export_csv to generate CSV string with header, proper quoting, and ordered rows using csv.writer and StringIO.",
+      "patch": "--- a/tasks.py\n+++ b/tasks.py\n@@ -1,2 +1,20 @@\n+import csv\n+import io\n+\n def export_csv(titles: list[str]) -> str:\n-    return \"\"\n+    \"\"\"Export a list of titles to a CSV string with a single 'title' column.\n+\n+    Args:\n+        titles: List of title strings.\n+    Returns:\n+        A CSV-formatted string containing a header row and one row per title.\n+    \"\"\"\n+    buffer = io.StringIO()\n+    writer = csv.writer(buffer, quoting=csv.QUOTE_MINIMAL, lineterminator='\\n')\n+    # Write header row\n+    writer.writerow(['title'])\n+    # Write each title preserving order\n+    for title in titles:\n+        writer.writerow([title])\n+    # Return the CSV content as a string\n+    return buffer.getvalue()\n"
+    },
+    "test_result": {
+      "status": "passed",
+      "message": "Pytest passed.",
+      "exit_code": 0
+    }
+  }
+}
